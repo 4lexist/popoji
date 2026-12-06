@@ -30,4 +30,14 @@ final class EmojiTests: XCTestCase {
     func testEmptyQueryDoesNotMatch() {
         XCTAssertFalse(crossedFingers.matches("   "))
     }
+
+    func testSearchRanksWordPrefixesAheadOfFrequentlyUsedSubstringMatches() throws {
+        let results = EmojiCatalog.search("APP", usageCounts: ["🎁": 20, "😀": 10])
+        let apple = try XCTUnwrap(results.firstIndex { $0.symbol == "🍎" })
+        let gift = try XCTUnwrap(results.firstIndex { $0.symbol == "🎁" })
+        let happy = try XCTUnwrap(results.firstIndex { $0.symbol == "😀" })
+
+        XCTAssertLessThan(apple, gift)
+        XCTAssertLessThan(gift, happy)
+    }
 }

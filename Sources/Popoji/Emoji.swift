@@ -8,14 +8,36 @@ struct Emoji: Identifiable, Hashable {
     var id: String { name }
 
     func matches(_ query: String) -> Bool {
-        let terms = query
+        matches(terms: Self.searchTerms(in: query))
+    }
+
+    fileprivate static func searchTerms(in query: String) -> [String] {
+        query
             .lowercased()
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
-        guard !terms.isEmpty else { return false }
+    }
 
+    fileprivate func matches(terms: [String]) -> Bool {
+        guard !terms.isEmpty else { return false }
         return Self.contains(terms, in: name)
             || aliases.contains { Self.contains(terms, in: $0) }
+    }
+
+    fileprivate func matchesWordPrefixes(_ terms: [String]) -> Bool {
+        func matchesWords(in text: String) -> Bool {
+            var remainingTerms = terms[...]
+            let words = text.lowercased().split { $0.isWhitespace || $0.isPunctuation }
+            for word in words {
+                if let term = remainingTerms.first, word.hasPrefix(term) {
+                    remainingTerms.removeFirst()
+                    if remainingTerms.isEmpty { return true }
+                }
+            }
+            return false
+        }
+
+        return matchesWords(in: name) || aliases.contains(where: matchesWords)
     }
 
     private static func contains(_ terms: [String], in text: String) -> Bool {
@@ -2002,10 +2024,20 @@ enum EmojiCatalog {
             limit = 50
         }
 
-        let matches = all.enumerated().filter { $0.element.matches(query) }
+        let terms = Emoji.searchTerms(in: query)
+        guard !terms.isEmpty else { return [] }
+
+        let matches = all.enumerated().compactMap { offset, emoji -> (offset: Int, emoji: Emoji, wordPrefix: Bool)? in
+            guard emoji.matches(terms: terms) else { return nil }
+            return (offset, emoji, emoji.matchesWordPrefixes(terms))
+        }
         let rankedMatches = matches.sorted { lhs, rhs in
-            let lhsCount = usageCounts[lhs.element.symbol, default: 0]
-            let rhsCount = usageCounts[rhs.element.symbol, default: 0]
+            if lhs.wordPrefix != rhs.wordPrefix {
+                return lhs.wordPrefix
+            }
+
+            let lhsCount = usageCounts[lhs.emoji.symbol, default: 0]
+            let rhsCount = usageCounts[rhs.emoji.symbol, default: 0]
 
             if lhsCount != rhsCount {
                 return lhsCount > rhsCount
@@ -2013,6 +2045,6 @@ enum EmojiCatalog {
             return lhs.offset < rhs.offset
         }
 
-        return rankedMatches.prefix(limit).map(\.element)
+        return rankedMatches.prefix(limit).map(\.emoji)
     }
 }
