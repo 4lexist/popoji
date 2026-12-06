@@ -34,7 +34,7 @@ final class PickerController {
         panel.hidesOnDeactivate = false
     }
 
-    func show(query: String, near point: CGPoint) {
+    func show(query: String, near caretBounds: CGRect) {
         self.query = query
         emojis = EmojiCatalog.search(query, usageCounts: usageStore.counts)
         selectedIndex = 0
@@ -46,15 +46,20 @@ final class PickerController {
         guard !panel.isVisible else { return }
 
         let size = panel.contentView?.fittingSize ?? NSSize(width: 520, height: 94)
-        let caretGap: CGFloat = 8
-        // NSWindow origins are bottom-left, so this keeps the picker's bottom-left
-        // corner directly above the caret.
-        var origin = CGPoint(x: point.x, y: point.y + caretGap)
+        // The mouse fallback has no text bounds, so leave a gap around its point.
+        let caretGap: CGFloat = caretBounds.height > 0 ? 0 : 16
+        let aboveY = caretBounds.maxY + caretGap
+        let belowTop = caretBounds.minY - caretGap
+        var origin = CGPoint(x: caretBounds.minX, y: aboveY)
         placement = .aboveCaret
-        let screen = NSScreen.screens.first { $0.visibleFrame.contains(point) } ?? NSScreen.main
+
+        let caretTop = CGPoint(x: caretBounds.minX, y: caretBounds.maxY)
+        let screen = NSScreen.screens.first { $0.frame.contains(caretTop) } ?? NSScreen.main
         if let visible = screen?.visibleFrame {
-            if origin.y + size.height > visible.maxY - 8 {
-                origin.y = max(visible.minY + 8, point.y - size.height - caretGap)
+            let spaceAbove = visible.maxY - 8 - aboveY
+            let spaceBelow = belowTop - (visible.minY + 8)
+            if size.height > spaceAbove && spaceBelow > spaceAbove {
+                origin.y = belowTop - size.height
                 placement = .belowCaret
             }
         }

@@ -231,8 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject, Keyb
         permissionPollTimer = nil
     }
 
-    func keyboardMonitor(_ monitor: KeyboardMonitor, didMatch query: String, near point: CGPoint) {
-        picker.show(query: query, near: point)
+    func keyboardMonitor(_ monitor: KeyboardMonitor, didMatch query: String, near caretBounds: CGRect) {
+        picker.show(query: query, near: caretBounds)
         monitor.setPickerVisible(true)
     }
 

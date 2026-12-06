@@ -3,7 +3,7 @@ import ApplicationServices
 
 @MainActor
 protocol KeyboardMonitorDelegate: AnyObject {
-    func keyboardMonitor(_ monitor: KeyboardMonitor, didMatch query: String, near point: CGPoint)
+    func keyboardMonitor(_ monitor: KeyboardMonitor, didMatch query: String, near caretBounds: CGRect)
     func keyboardMonitorMoveSelection(_ monitor: KeyboardMonitor, by offset: Int)
     func keyboardMonitorConfirmSelection(_ monitor: KeyboardMonitor)
     func keyboardMonitorCancelSelection(_ monitor: KeyboardMonitor)
@@ -183,8 +183,8 @@ final class KeyboardMonitor {
 
     private func notifyQueryChanged() {
         let query = String(buffer.dropFirst())
-        let point = Self.focusedCaretPoint() ?? NSEvent.mouseLocation
-        Task { @MainActor in self.delegate?.keyboardMonitor(self, didMatch: query, near: point) }
+        let caretBounds = Self.focusedCaretBounds() ?? CGRect(origin: NSEvent.mouseLocation, size: .zero)
+        Task { @MainActor in self.delegate?.keyboardMonitor(self, didMatch: query, near: caretBounds) }
     }
 
     private static func isQueryCharacter(_ character: String) -> Bool {
@@ -197,23 +197,26 @@ final class KeyboardMonitor {
         event?.post(tap: .cghidEventTap)
     }
 
-    private static func focusedCaretPoint() -> CGPoint? {
+    private static func focusedCaretBounds() -> CGRect? {
+        guard let primaryScreen = NSScreen.screens.first else { return nil }
         let system = AXUIElementCreateSystemWide()
         var focusedValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
               let focusedValue else { return nil }
         let focused = focusedValue as! AXUIElement
 
-        // Web-based editors commonly expose text-marker ranges instead of the
-        // standard CFRange-based attributes used by native text controls.
-        if let rect = textMarkerBounds(in: focused) {
-            guard let primaryScreen = NSScreen.screens.first else { return nil }
-            return CGPoint(x: rect.minX, y: primaryScreen.frame.maxY - rect.minY)
+        if let rect = selectedTextBounds(in: focused) ?? textMarkerBounds(in: focused) {
+            return appKitBounds(rect, on: primaryScreen)
         }
+        return nil
+    }
 
+    private static func selectedTextBounds(in element: AXUIElement) -> CGRect? {
         var rangeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
-              let rangeValue else { return nil }
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
+              let rangeValue,
+              CFGetTypeID(rangeValue) == AXValueGetTypeID()
+        else { return nil }
 
         let selectedRangeValue = rangeValue as! AXValue
         var selectedRange = CFRange()
@@ -221,36 +224,33 @@ final class KeyboardMonitor {
               AXValueGetValue(selectedRangeValue, .cfRange, &selectedRange)
         else { return nil }
 
-        var caretX: CGFloat
-        var caretY: CGFloat
-        if let rect = bounds(for: selectedRangeValue, in: focused) {
-            caretX = rect.minX
-            caretY = rect.minY
-        } else if selectedRange.location > 0 {
-            // Chromium-based editors can expose a selected range but no bounds for
-            // its zero-length insertion point. The trailing edge of the preceding
-            // character is the same caret position.
-            var precedingRange = CFRange(location: selectedRange.location - 1, length: 1)
-            guard let precedingRangeValue = AXValueCreate(.cfRange, &precedingRange),
-                  let rect = bounds(for: precedingRangeValue, in: focused)
-            else { return nil }
-            caretX = rect.maxX
-            caretY = rect.minY
-        } else {
-            // At the start of the text there is no preceding character, so use the
-            // leading edge of the first character instead.
-            var firstRange = CFRange(location: 0, length: 1)
-            guard let firstRangeValue = AXValueCreate(.cfRange, &firstRange),
-                  let rect = bounds(for: firstRangeValue, in: focused)
-            else { return nil }
-            caretX = rect.minX
-            caretY = rect.minY
-        }
+        let selectionBounds = bounds(for: selectedRangeValue, in: element)
+        guard selectedRange.location >= 0, selectedRange.length == 0 else { return selectionBounds }
 
-        // Accessibility coordinates start at the top-left; AppKit starts at the bottom-left.
-        // Return the caret's upper-left corner so the picker can sit directly above it.
-        guard let primaryScreen = NSScreen.screens.first else { return nil }
-        return CGPoint(x: caretX, y: primaryScreen.frame.maxY - caretY)
+        // Use the typed character for the line's vertical bounds. Some editors
+        // report a different vertical origin for an empty insertion range.
+        let hasPrecedingCharacter = selectedRange.location > 0
+        var characterRange = CFRange(
+            location: hasPrecedingCharacter ? selectedRange.location - 1 : 0,
+            length: 1
+        )
+        guard let characterRangeValue = AXValueCreate(.cfRange, &characterRange),
+              let characterBounds = bounds(for: characterRangeValue, in: element),
+              characterBounds.width > 0
+        else { return selectionBounds }
+
+        let characterEdge = hasPrecedingCharacter ? characterBounds.maxX : characterBounds.minX
+        return CGRect(
+            x: selectionBounds?.minX ?? characterEdge,
+            y: characterBounds.minY,
+            width: 0,
+            height: characterBounds.height
+        )
+    }
+
+    private static func appKitBounds(_ rect: CGRect, on primaryScreen: NSScreen) -> CGRect {
+        // Accessibility uses top-left coordinates, so the text's bottom edge becomes AppKit's minY.
+        CGRect(x: rect.minX, y: primaryScreen.frame.maxY - rect.maxY, width: 0, height: rect.height)
     }
 
     private static func textMarkerBounds(in element: AXUIElement) -> CGRect? {
