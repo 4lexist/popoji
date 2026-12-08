@@ -163,7 +163,7 @@ final class KeyboardMonitor {
 
         let character = characters.lowercased()
         if character == ":" {
-            buffer = ":"
+            buffer = Self.canStartTriggerAtFocusedSelection() ? ":" : ""
         } else if buffer.hasPrefix(":"), Self.isQueryCharacter(character) {
             buffer.append(character)
             if buffer.count >= 3 { notifyQueryChanged() }
@@ -197,13 +197,51 @@ final class KeyboardMonitor {
         event?.post(tap: .cghidEventTap)
     }
 
-    private static func focusedCaretBounds() -> CGRect? {
-        guard let primaryScreen = NSScreen.screens.first else { return nil }
+    private static func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         var focusedValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
-              let focusedValue else { return nil }
-        let focused = focusedValue as! AXUIElement
+              let focusedValue,
+              CFGetTypeID(focusedValue) == AXUIElementGetTypeID()
+        else { return nil }
+        return (focusedValue as! AXUIElement)
+    }
+
+    private static func canStartTriggerAtFocusedSelection() -> Bool {
+        // The event tap sees the colon before it replaces the current selection.
+        guard let focused = focusedElement(),
+              let (_, selection) = selectedTextRange(in: focused)
+        else { return false }
+        if selection.location == 0 { return true }
+        guard selection.location > 0 else { return false }
+
+        var precedingRange = CFRange(location: selection.location - 1, length: 1)
+        var precedingValue: CFTypeRef?
+        if let rangeValue = AXValueCreate(.cfRange, &precedingRange),
+           AXUIElementCopyParameterizedAttributeValue(
+               focused,
+               kAXStringForRangeParameterizedAttribute as CFString,
+               rangeValue,
+               &precedingValue
+           ) == .success,
+           let text = precedingValue as? String,
+           let character = text.last {
+            return character.isWhitespace
+        }
+
+        var textValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focused, kAXValueAttribute as CFString, &textValue) == .success,
+              let text = textValue as? NSString,
+              precedingRange.location < text.length
+        else { return false }
+        let character = text.character(at: precedingRange.location)
+        return Unicode.Scalar(character).map { CharacterSet.whitespacesAndNewlines.contains($0) } == true
+    }
+
+    private static func focusedCaretBounds() -> CGRect? {
+        guard let primaryScreen = NSScreen.screens.first,
+              let focused = focusedElement()
+        else { return nil }
 
         if let rect = selectedTextBounds(in: focused) ?? textMarkerBounds(in: focused) {
             return appKitBounds(rect, on: primaryScreen)
@@ -211,7 +249,7 @@ final class KeyboardMonitor {
         return nil
     }
 
-    private static func selectedTextBounds(in element: AXUIElement) -> CGRect? {
+    private static func selectedTextRange(in element: AXUIElement) -> (AXValue, CFRange)? {
         var rangeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
               let rangeValue,
@@ -223,7 +261,11 @@ final class KeyboardMonitor {
         guard AXValueGetType(selectedRangeValue) == .cfRange,
               AXValueGetValue(selectedRangeValue, .cfRange, &selectedRange)
         else { return nil }
+        return (selectedRangeValue, selectedRange)
+    }
 
+    private static func selectedTextBounds(in element: AXUIElement) -> CGRect? {
+        guard let (selectedRangeValue, selectedRange) = selectedTextRange(in: element) else { return nil }
         let selectionBounds = bounds(for: selectedRangeValue, in: element)
         guard selectedRange.location >= 0, selectedRange.length == 0 else { return selectionBounds }
 
