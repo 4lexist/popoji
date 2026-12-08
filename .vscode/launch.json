@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:popoji}",
+            "name": "Debug Popoji",
+            "target": "Popoji",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Popoji"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:popoji}",
+            "name": "Release Popoji",
+            "target": "Popoji",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Popoji"
+        }
+    ]
+}
